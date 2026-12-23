@@ -83,6 +83,32 @@ func TestLinuxProbeReportsMissingDatapathHelpers(t *testing.T) {
 	}
 }
 
+func TestLinuxProbeRejectsSchedClsWithoutTCBPFClassifier(t *testing.T) {
+	output := []byte("bpf_map_lookup_elem bpf_map_update_elem bpf_get_hash_recalc bpf_redirect bpf_skb_adjust_room bpf_skb_load_bytes bpf_skb_store_bytes bpf_l3_csum_replace bpf_spin_lock bpf_spin_unlock\nCONFIG_NET_ACT_BPF is set to m\nCONFIG_NET_CLS_ACT is set to y\neBPF program_type sched_cls is available")
+	runner := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "bpftool" && hasArg(args, "feature") {
+			return output, nil
+		}
+		return fakeCommandRunner(ctx, name, args...)
+	}
+	probe, request, _, cleanup := probeFixtureWithRunner(t, true, true, true, runner)
+	defer cleanup()
+
+	report, err := discovery.NewPreflight(probe).Check(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Supported {
+		t.Fatalf("preflight accepted sched_cls without the TC BPF classifier: %+v", report)
+	}
+	for _, reason := range report.Reasons {
+		if reason.Code == "TC_DIRECT_ACTION_UNSUPPORTED" {
+			return
+		}
+	}
+	t.Fatalf("TC direct-action failure was not reported: %+v", report.Reasons)
+}
+
 func TestLinuxProbeReportsMissingCapabilities(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -497,7 +523,7 @@ func probeFixtureWithRunner(t *testing.T, mount, btf, cri bool, runner discovery
 func fakeCommandRunner(_ context.Context, name string, args ...string) ([]byte, error) {
 	switch name {
 	case "bpftool":
-		return []byte("bpf_map_lookup_elem bpf_map_update_elem bpf_get_hash_recalc bpf_redirect bpf_skb_adjust_room bpf_skb_load_bytes bpf_skb_store_bytes bpf_l3_csum_replace bpf_spin_lock bpf_spin_unlock direct_action"), nil
+		return []byte("bpf_map_lookup_elem bpf_map_update_elem bpf_get_hash_recalc bpf_redirect bpf_skb_adjust_room bpf_skb_load_bytes bpf_skb_store_bytes bpf_l3_csum_replace bpf_spin_lock bpf_spin_unlock\nCONFIG_NET_CLS_BPF is set to m\nCONFIG_NET_CLS_ACT is set to y\neBPF program_type sched_cls is available"), nil
 	case "tc":
 		for _, arg := range args {
 			if arg == "filter" {
